@@ -1,0 +1,4 @@
+- insert:
+    - id: '@dsh-local/view-314337b8-46ad-4d71-9db9-8263ec213a60:work-notes'
+      name: '@dsh-local/view-314337b8-46ad-4d71-9db9-8263ec213a60'
+      config: {}

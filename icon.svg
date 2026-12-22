@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="work-notes-cover" x1="10" y1="5.5" x2="26.5" y2="30.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6AA6FF"/>
+      <stop offset="1" stop-color="#3866D6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8.6" y="5.2" width="18.8" height="25.6" rx="3.8" fill="url(#work-notes-cover)"/>
+  <path d="M11.4 14.9h12M11.4 18.8h12M11.4 22.7h12M11.4 26.6h7.4" stroke="#F7FAFF" stroke-width="2.1" stroke-linecap="round"/>
+  <path d="M20.6 5.2h4.6v8.7l-2.3-1.5-2.3 1.5V5.2Z" fill="#FFD166"/>
+  <path d="M11.4 9.2h4.2" stroke="#EAF2FF" stroke-width="2.1" stroke-linecap="round" opacity="0.85"/>
+</svg>
