@@ -102,6 +102,10 @@ window.__ModuleLoader__.load({
       'share.action': '分享 HTML',
       'share.working': '正在生成…',
       'share.failed': '生成分享文件失败：{message}',
+      'pdf.action': '导出 PDF',
+      'pdf.working': '正在准备…',
+      'pdf.blocked': '浏览器拦截了打印窗口，请允许本站弹出窗口后再试。',
+      'pdf.failed': '导出 PDF 失败：{message}',
       'save.pending': '正在保存…',
       'save.done': '已保存',
       'save.failed': '保存失败：{message}',
@@ -197,6 +201,10 @@ window.__ModuleLoader__.load({
       'share.action': 'Share HTML',
       'share.working': 'Generating…',
       'share.failed': 'Could not build the share file: {message}',
+      'pdf.action': 'Export PDF',
+      'pdf.working': 'Preparing…',
+      'pdf.blocked': 'The browser blocked the print window. Allow pop-ups for this site and try again.',
+      'pdf.failed': 'Could not export the PDF: {message}',
       'save.pending': 'Saving…',
       'save.done': 'Saved',
       'save.failed': 'Save failed: {message}',
@@ -240,6 +248,7 @@ window.__ModuleLoader__.load({
       pin: ['M9.3 2.5l4.2 4.2-1.4 1.4-1.1-.4-2.6 2.6.3 2.2-1 1-2.5-2.5-2.8 2.8-1-1 2.8-2.8L4.1 7.5l1-1 2.2.3 2.6-2.6-.4-1.1 1.4-1.4Z'],
       attach: ['M10.6 4.3 5.8 9.1a2.2 2.2 0 0 0 3.1 3.1l4.7-4.7a3.6 3.6 0 0 0-5.1-5.1L3.7 7.3a5 5 0 0 0 7.1 7.1l4.2-4.2'],
       share: ['M6.3 9.4l3.4-2M6.3 6.6l3.4 2', 'M6.6 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM14.1 4.7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM14.1 11.3a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z'],
+      printer: ['M4.4 5.1V2.7h7.2v2.4', 'M4.4 4.8H3.2c-.6 0-1 .4-1 1v4.4c0 .6.4 1 1 1h1.2', 'M11.6 4.8h1.2c.6 0 1 .4 1 1v4.4c0 .6-.4 1-1 1h-1.2', 'M4.4 9.2h7.2v4H4.4z'],
     }
 
     /** Render one line glyph at the requested edge size. */
@@ -997,7 +1006,7 @@ window.__ModuleLoader__.load({
       const exportedAt = new Date().toLocaleString()
       const style = `
 * { box-sizing: border-box; }
-html { color-scheme: light; }
+html { color-scheme: light; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; background: #f4f5f7; color: #202327; font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
 .page { max-width: 860px; margin: 32px auto; padding: 40px 48px 36px; background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; }
 h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.3; overflow-wrap: anywhere; }
@@ -1487,7 +1496,7 @@ ${bodyHtml}
         t, note, mode, setMode, saving, pendingCount, saveError, onRetrySave,
         confirmingDelete, deleting, deleteError, onRequestDelete, onCancelDelete, onConfirmDelete,
         onEdit, onTitleKeyDown, titleRef, bodyRef, deleteBtnRef, cancelDeleteRef, folders,
-        onShare, sharing, shareError,
+        onShare, sharing, shareError, onExportPdf, exportingPdf, pdfError,
       } = props
       const preview = useMemo(() => (mode === 'preview' ? renderMarkdownBlocks(parseMarkdown(note.body), 'md') : null), [mode, note.body])
       const modeName = mode === 'preview' ? 'preview' : 'edit'
@@ -1613,6 +1622,12 @@ ${bodyHtml}
             }, h(Glyph, { name: 'share', size: 14 }),
               h('span', null, sharing ? t('share.working') : t('share.action'))),
             h('button', {
+              type: 'button', className: 'dwn-btn dwn-btn-ghost dwn-pdf-btn',
+              onClick: onExportPdf, disabled: deleting || exportingPdf,
+              title: t('pdf.action'), 'aria-label': t('pdf.action'),
+            }, h(Glyph, { name: 'printer', size: 14 }),
+              h('span', null, exportingPdf ? t('pdf.working') : t('pdf.action'))),
+            h('button', {
               type: 'button', className: 'dwn-btn dwn-btn-ghost dwn-pin-btn',
               'aria-pressed': note.pinned === true,
               'aria-label': note.pinned ? t('pin.unpin') : t('pin.action'),
@@ -1648,6 +1663,10 @@ ${bodyHtml}
             : t('attach.failed', { message: errorText(t, attachError) }))),
         shareError === null ? null : h('div', { className: 'dwn-alert dwn-alert-inline', role: 'alert' },
           h('span', null, t('share.failed', { message: errorText(t, shareError) }))),
+        pdfError === null ? null : h('div', { className: 'dwn-alert dwn-alert-inline', role: 'alert' },
+          h('span', null, pdfError.code === 'popup-blocked'
+            ? t('pdf.blocked')
+            : t('pdf.failed', { message: errorText(t, pdfError) }))),
         confirmingDelete ? h('div', {
           className: 'dwn-confirm', role: 'alertdialog',
           'aria-labelledby': 'dwn-confirm-title', 'aria-describedby': 'dwn-confirm-desc',
@@ -1711,6 +1730,8 @@ ${bodyHtml}
       const [deleteError, setDeleteError] = useState(null)
       const [sharing, setSharing] = useState(false)
       const [shareError, setShareError] = useState(null)
+      const [exportingPdf, setExportingPdf] = useState(false)
+      const [pdfError, setPdfError] = useState(null)
 
       const creatingRef = useRef(false)
       const focusTitleRef = useRef(null)
@@ -1818,6 +1839,7 @@ ${bodyHtml}
         setConfirmingDelete(false)
         setDeleteError(null)
         setShareError(null)
+        setPdfError(null)
       }, [selectedId])
 
       // Move focus to the cancel button while the delete confirmation is open,
@@ -2008,6 +2030,45 @@ ${bodyHtml}
           setShareError(failureInfo(error))
         } finally {
           setSharing(false)
+        }
+      }
+
+      async function handleExportPdf() {
+        if (selected === undefined || exportingPdf) return
+        // Open the print window synchronously in the click gesture so pop-up
+        // blockers allow it; its location is filled in after the HTML is built.
+        const popup = window.open('', '_blank')
+        if (popup === null) {
+          setPdfError({ code: 'popup-blocked' })
+          return
+        }
+        setExportingPdf(true)
+        setPdfError(null)
+        try {
+          const html = await buildShareHtml(selected, t)
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          let printed = false
+          const triggerPrint = () => {
+            if (printed) return
+            printed = true
+            window.setTimeout(() => {
+              try {
+                popup.focus()
+                popup.print()
+              } catch (error) {
+                setPdfError(failureInfo(error))
+              }
+            }, 350)
+          }
+          popup.addEventListener('load', triggerPrint, { once: true })
+          popup.location.href = url
+          window.setTimeout(() => URL.revokeObjectURL(url), 300000)
+        } catch (error) {
+          setPdfError(failureInfo(error))
+          try { popup.close() } catch { /* ignore */ }
+        } finally {
+          setExportingPdf(false)
         }
       }
 
@@ -2220,6 +2281,7 @@ ${bodyHtml}
           onEdit: handleEdit, onTitleKeyDown: handleTitleKeyDown,
           titleRef, bodyRef, deleteBtnRef, cancelDeleteRef, folders: folderRows.map(row => row.path),
           onShare: handleShare, sharing, shareError,
+          onExportPdf: handleExportPdf, exportingPdf, pdfError,
         })
       } else if (sorted.length === 0) {
         editorContent = h(EmptyState, {
@@ -2750,7 +2812,7 @@ html[data-platform='darwin'] .dwn-header { padding-top: calc(14px + var(--dsh-fr
   font-size: 12.5px;
 }
 .dwn-file-input { display: none; }
-.dwn-attach-btn, .dwn-share-btn { height: 30px; padding: 0 8px; font-size: 12px; }
+.dwn-attach-btn, .dwn-share-btn, .dwn-pdf-btn { height: 30px; padding: 0 8px; font-size: 12px; }
 
 .dwn-folder-item { display: flex; align-items: center; gap: 1px; min-width: 0; }
 .dwn-folder-item .dwn-folder-row { flex: 1; width: auto; min-width: 0; }

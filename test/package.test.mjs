@@ -174,7 +174,7 @@ test('client.js statics: module id, baseline-only requires, no HTML injection, f
   const zh = extract('zh')
   const en = extract('en')
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'both baseline locales carry the same keys')
-  assert.equal(Object.keys(zh).length, 92)
+  assert.equal(Object.keys(zh).length, 96)
 
   // Every literal key passed to t() exists and no dictionary key is dead.
   const used = new Set([...client.matchAll(/\bt\('([a-zA-Z0-9_.]+)'/g)].map(match => match[1]))
