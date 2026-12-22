@@ -104,7 +104,6 @@ window.__ModuleLoader__.load({
       'share.failed': '生成分享文件失败：{message}',
       'pdf.action': '导出 PDF',
       'pdf.working': '正在准备…',
-      'pdf.blocked': '浏览器拦截了打印窗口，请允许本站弹出窗口后再试。',
       'pdf.failed': '导出 PDF 失败：{message}',
       'save.pending': '正在保存…',
       'save.done': '已保存',
@@ -203,7 +202,6 @@ window.__ModuleLoader__.load({
       'share.failed': 'Could not build the share file: {message}',
       'pdf.action': 'Export PDF',
       'pdf.working': 'Preparing…',
-      'pdf.blocked': 'The browser blocked the print window. Allow pop-ups for this site and try again.',
       'pdf.failed': 'Could not export the PDF: {message}',
       'save.pending': 'Saving…',
       'save.done': 'Saved',
@@ -1664,9 +1662,7 @@ ${bodyHtml}
         shareError === null ? null : h('div', { className: 'dwn-alert dwn-alert-inline', role: 'alert' },
           h('span', null, t('share.failed', { message: errorText(t, shareError) }))),
         pdfError === null ? null : h('div', { className: 'dwn-alert dwn-alert-inline', role: 'alert' },
-          h('span', null, pdfError.code === 'popup-blocked'
-            ? t('pdf.blocked')
-            : t('pdf.failed', { message: errorText(t, pdfError) }))),
+          h('span', null, t('pdf.failed', { message: errorText(t, pdfError) }))),
         confirmingDelete ? h('div', {
           className: 'dwn-confirm', role: 'alertdialog',
           'aria-labelledby': 'dwn-confirm-title', 'aria-describedby': 'dwn-confirm-desc',
@@ -1732,6 +1728,7 @@ ${bodyHtml}
       const [shareError, setShareError] = useState(null)
       const [exportingPdf, setExportingPdf] = useState(false)
       const [pdfError, setPdfError] = useState(null)
+      const [printJob, setPrintJob] = useState(null)
 
       const creatingRef = useRef(false)
       const focusTitleRef = useRef(null)
@@ -1840,6 +1837,7 @@ ${bodyHtml}
         setDeleteError(null)
         setShareError(null)
         setPdfError(null)
+        setPrintJob(null)
       }, [selectedId])
 
       // Move focus to the cancel button while the delete confirmation is open,
@@ -2035,38 +2033,15 @@ ${bodyHtml}
 
       async function handleExportPdf() {
         if (selected === undefined || exportingPdf) return
-        // Open the print window synchronously in the click gesture so pop-up
-        // blockers allow it; its location is filled in after the HTML is built.
-        const popup = window.open('', '_blank')
-        if (popup === null) {
-          setPdfError({ code: 'popup-blocked' })
-          return
-        }
         setExportingPdf(true)
         setPdfError(null)
         try {
           const html = await buildShareHtml(selected, t)
-          const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-          const url = URL.createObjectURL(blob)
-          let printed = false
-          const triggerPrint = () => {
-            if (printed) return
-            printed = true
-            window.setTimeout(() => {
-              try {
-                popup.focus()
-                popup.print()
-              } catch (error) {
-                setPdfError(failureInfo(error))
-              }
-            }, 350)
-          }
-          popup.addEventListener('load', triggerPrint, { once: true })
-          popup.location.href = url
-          window.setTimeout(() => URL.revokeObjectURL(url), 300000)
+          // Print from a hidden same-origin iframe. Unlike window.open this
+          // does not need a pop-up and works when the browser blocks pop-ups.
+          setPrintJob({ html, id: Date.now() })
         } catch (error) {
           setPdfError(failureInfo(error))
-          try { popup.close() } catch { /* ignore */ }
         } finally {
           setExportingPdf(false)
         }
@@ -2341,6 +2316,28 @@ ${bodyHtml}
         h('section', { className: 'dwn-page', 'data-dsh-work-notes': '', 'aria-labelledby': 'dwn-page-title' },
           h(PageHeader, { t, onBack: openConversation }),
           h('a', { ref: downloadRef, 'aria-hidden': true, tabIndex: -1, style: { display: 'none' } }),
+          printJob === null ? null : h('iframe', {
+            key: printJob.id,
+            className: 'dwn-print-frame',
+            title: t('pdf.action'),
+            srcDoc: printJob.html,
+            'aria-hidden': true,
+            tabIndex: -1,
+            onLoad: event => {
+              const frame = event.currentTarget
+              window.setTimeout(() => {
+                try {
+                  const printWindow = frame.contentWindow
+                  if (printWindow !== null) {
+                    printWindow.focus()
+                    printWindow.print()
+                  }
+                } catch (error) {
+                  setPdfError(failureInfo(error))
+                }
+              }, 350)
+            },
+          }),
           body))
     }
 
@@ -2812,6 +2809,7 @@ html[data-platform='darwin'] .dwn-header { padding-top: calc(14px + var(--dsh-fr
   font-size: 12.5px;
 }
 .dwn-file-input { display: none; }
+.dwn-print-frame { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 .dwn-attach-btn, .dwn-share-btn, .dwn-pdf-btn { height: 30px; padding: 0 8px; font-size: 12px; }
 
 .dwn-folder-item { display: flex; align-items: center; gap: 1px; min-width: 0; }
