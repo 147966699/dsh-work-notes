@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "description": "A local work notes page in the DSH left sidebar: search, write Markdown with code blocks, and autosave notes to local DSH data.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/147966699/dsh-work-notes.git"
+  },
+  "homepage": "https://github.com/147966699/dsh-work-notes#readme",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

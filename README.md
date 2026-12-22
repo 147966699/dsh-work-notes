@@ -1,8 +1,27 @@
 # Work notes · 工作笔记
 
+An unofficial DSH local work-notes plugin: folders, tags, pinning, Markdown preview, pasted images/files and single-file HTML sharing.
+
+仓库 / Repository: <https://github.com/147966699/dsh-work-notes> · License: MIT
+
 A local work-notes page pinned to the DSH left sidebar. The sidebar entry opens a full main-area page with a note list on the left and a Markdown editor on the right.
 
 常驻在 DSH 左侧边栏的本地工作笔记页。点击侧栏的“工作笔记”入口，会打开一个占满主内容区的页面：左栏是笔记列表，右栏是 Markdown 编辑区。
+
+## 安装 / Installation
+
+This repository contains plugin source only. Notes and attachments live in your own `$DSH_HOME/data/view-...` folder and are never committed here.
+
+1. Clone this repository to a local directory:
+
+   ```bash
+   git clone git@github.com:147966699/dsh-work-notes.git
+   ```
+
+2. In DSH's **插件 / Plugins** page, use **添加插件 / Add plugin** and choose the cloned directory. DSH links it into the current profile.
+3. Enable **工作笔记 / Work notes**. Its entry appears in the left sidebar.
+
+Tested with DSH `0.3.0-rc.4`. There are no runtime dependencies and no build step.
 
 ## Where it lives
 
