@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
       'error.notFound': '这篇笔记已不存在，可能已被删除。',
       'error.badRequest': '请求格式不正确。',
       'error.storage': '读取或写入本机 DSH 数据失败，请稍后重试。',
+      'error.pdfUnavailable': '没有找到可用的 Chrome/Chromium，无法直接生成 PDF。',
       'error.generic': '出现未知错误，请稍后重试。',
     }
 
@@ -224,6 +225,7 @@ window.__ModuleLoader__.load({
       'error.notFound': 'This note no longer exists — it may have been deleted.',
       'error.badRequest': 'The request was not valid.',
       'error.storage': 'Reading or writing local DSH data failed. Try again shortly.',
+      'error.pdfUnavailable': 'No Chrome or Chromium was found, so a PDF could not be generated directly.',
       'error.generic': 'Something went wrong. Try again shortly.',
     }
 
@@ -271,7 +273,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const KNOWN_CODES = new Set(['bad-request', 'not-found', 'storage-error'])
+    const KNOWN_CODES = new Set(['bad-request', 'not-found', 'storage-error', 'pdf-unavailable'])
 
     /** Convert any thrown value to the plain info object kept in the store. */
     function failureInfo(error) {
@@ -288,6 +290,7 @@ window.__ModuleLoader__.load({
         case 'not-found': return t('error.notFound')
         case 'bad-request': return t('error.badRequest')
         case 'storage-error': return t('error.storage')
+        case 'pdf-unavailable': return t('error.pdfUnavailable')
         default: return t('error.generic')
       }
     }
@@ -506,6 +509,27 @@ window.__ModuleLoader__.load({
         attachmentCache.set(id, pending)
       }
       return pending
+    }
+
+    /** Decode a base64 payload from the Host into bytes for a download Blob. */
+    function base64ToBytes(value) {
+      const binary = atob(value)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+      return bytes
+    }
+
+    /** Ask the Host to render the standalone note HTML into a PDF file. */
+    async function apiExportPdf(html) {
+      const payload = await requestJson('pdf-export', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ html }),
+      })
+      if (typeof payload.pdfBase64 !== 'string' || payload.pdfBase64 === '') {
+        throw new ApiFailure('bad-response', 'The PDF response is malformed.')
+      }
+      return payload
     }
 
     // -----------------------------------------------------------------------
@@ -1004,6 +1028,7 @@ window.__ModuleLoader__.load({
       const exportedAt = new Date().toLocaleString()
       const style = `
 * { box-sizing: border-box; }
+@page { size: A4; margin: 14mm; }
 html { color-scheme: light; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; background: #f4f5f7; color: #202327; font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
 .page { max-width: 860px; margin: 32px auto; padding: 40px 48px 36px; background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; }
@@ -1046,11 +1071,11 @@ ${bodyHtml}
 `
     }
 
-    function shareFileName(title) {
+    function shareFileName(title, extension = 'html') {
       const base = String(title || '').replace(/[\\/:*?"<>|\n\r\t]/g, '_').trim().slice(0, 60) || '未命名笔记'
       const date = new Date()
       const pad = value => String(value).padStart(2, '0')
-      return `${base}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}.html`
+      return `${base}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}.${extension}`
     }
 
     // -----------------------------------------------------------------------
@@ -1728,7 +1753,6 @@ ${bodyHtml}
       const [shareError, setShareError] = useState(null)
       const [exportingPdf, setExportingPdf] = useState(false)
       const [pdfError, setPdfError] = useState(null)
-      const [printJob, setPrintJob] = useState(null)
 
       const creatingRef = useRef(false)
       const focusTitleRef = useRef(null)
@@ -1837,7 +1861,6 @@ ${bodyHtml}
         setDeleteError(null)
         setShareError(null)
         setPdfError(null)
-        setPrintJob(null)
       }, [selectedId])
 
       // Move focus to the cancel button while the delete confirmation is open,
@@ -2037,9 +2060,16 @@ ${bodyHtml}
         setPdfError(null)
         try {
           const html = await buildShareHtml(selected, t)
-          // Print from a hidden same-origin iframe. Unlike window.open this
-          // does not need a pop-up and works when the browser blocks pop-ups.
-          setPrintJob({ html, id: Date.now() })
+          const payload = await apiExportPdf(html)
+          const blob = new Blob([base64ToBytes(payload.pdfBase64)], { type: 'application/pdf' })
+          const url = URL.createObjectURL(blob)
+          const anchor = downloadRef.current
+          if (anchor !== null) {
+            anchor.href = url
+            anchor.download = shareFileName(selected.title, 'pdf')
+            anchor.click()
+          }
+          window.setTimeout(() => URL.revokeObjectURL(url), 5000)
         } catch (error) {
           setPdfError(failureInfo(error))
         } finally {
@@ -2316,28 +2346,6 @@ ${bodyHtml}
         h('section', { className: 'dwn-page', 'data-dsh-work-notes': '', 'aria-labelledby': 'dwn-page-title' },
           h(PageHeader, { t, onBack: openConversation }),
           h('a', { ref: downloadRef, 'aria-hidden': true, tabIndex: -1, style: { display: 'none' } }),
-          printJob === null ? null : h('iframe', {
-            key: printJob.id,
-            className: 'dwn-print-frame',
-            title: t('pdf.action'),
-            srcDoc: printJob.html,
-            'aria-hidden': true,
-            tabIndex: -1,
-            onLoad: event => {
-              const frame = event.currentTarget
-              window.setTimeout(() => {
-                try {
-                  const printWindow = frame.contentWindow
-                  if (printWindow !== null) {
-                    printWindow.focus()
-                    printWindow.print()
-                  }
-                } catch (error) {
-                  setPdfError(failureInfo(error))
-                }
-              }, 350)
-            },
-          }),
           body))
     }
 
@@ -2809,7 +2817,6 @@ html[data-platform='darwin'] .dwn-header { padding-top: calc(14px + var(--dsh-fr
   font-size: 12.5px;
 }
 .dwn-file-input { display: none; }
-.dwn-print-frame { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 .dwn-attach-btn, .dwn-share-btn, .dwn-pdf-btn { height: 30px; padding: 0 8px; font-size: 12px; }
 
 .dwn-folder-item { display: flex; align-items: center; gap: 1px; min-width: 0; }

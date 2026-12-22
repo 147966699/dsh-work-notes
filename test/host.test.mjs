@@ -10,7 +10,7 @@ import {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-test('plugin injects only the connection service and registers exactly eight routes', async () => {
+test('plugin injects only the connection service and registers exactly nine routes', async () => {
   assert.deepEqual(inject, ['connection'])
   const home = await makeTempHome()
   const host = createHostHarness(home)
@@ -23,6 +23,7 @@ test('plugin injects only the connection service and registers exactly eight rou
       `POST ${API_PREFIX}/delete`,
       `POST ${API_PREFIX}/folder-create`,
       `POST ${API_PREFIX}/folder-delete`,
+      `POST ${API_PREFIX}/pdf-export`,
       `POST ${API_PREFIX}/update`,
     ])
     for (const route of host.routes.values()) {
@@ -459,6 +460,20 @@ test('attachments: add and get round-trip through data URLs, with validation', a
     assert.equal((await host.call('POST', 'attachment-get', { body: { id: '../notes.json' } })).status, 400)
     assert.equal((await host.call('POST', 'attachment-add', { body: { name: 'empty', mime: 'text/plain', dataBase64: '' } })).status, 400)
     assert.equal((await host.call('POST', 'attachment-add', { body: { dataBase64: 'aGVsbG8=' } })).status, 200, 'name and mime are optional')
+  } finally {
+    await host.dispose()
+    host.restoreEnv()
+    await removeTempHome(home)
+  }
+})
+
+test('pdf-export rejects an empty or non-string html before trying a browser', async () => {
+  const home = await makeTempHome()
+  const host = createHostHarness(home)
+  try {
+    assert.equal((await host.call('POST', 'pdf-export', { body: { html: '' } })).status, 400)
+    assert.equal((await host.call('POST', 'pdf-export', { body: { html: 42 } })).status, 400)
+    assert.equal((await host.call('POST', 'pdf-export', { body: {} })).status, 400)
   } finally {
     await host.dispose()
     host.restoreEnv()

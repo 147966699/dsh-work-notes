@@ -12,6 +12,7 @@
  *   POST /api/dsh-work-notes/folder-delete -> { ok, path, parent, folders, moved }
  *   POST /api/dsh-work-notes/attachment-add -> { ok, attachment }
  *   POST /api/dsh-work-notes/attachment-get -> { ok, attachment }
+ *   POST /api/dsh-work-notes/pdf-export -> { ok, pdfBase64, byteLength }
  *
  * Notes live in the DSH data category of `$DSH_HOME`
  * (`<home>/data/view-314337b8-46ad-4d71-9db9-8263ec213a60/notes.json`),
@@ -23,9 +24,15 @@
  * row's root export. Unloading it unregisters the routes through `ctx.effect`.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 /** Prefix of the four exact fetch routes consumed by the Client page. */
 const API_PREFIX = '/api/dsh-work-notes'
@@ -58,6 +65,7 @@ export function apply(ctx) {
   registerRoute(ctx, 'folder-delete', ['POST'], guarded(ctx, 'folder-delete', request => handleDeleteFolder(store, request)))
   registerRoute(ctx, 'attachment-add', ['POST'], guarded(ctx, 'attachment-add', request => handleAttachmentAdd(store, request)))
   registerRoute(ctx, 'attachment-get', ['POST'], guarded(ctx, 'attachment-get', request => handleAttachmentGet(store, request)))
+  registerRoute(ctx, 'pdf-export', ['POST'], guarded(ctx, 'pdf-export', request => handlePdfExport(store, request)))
 }
 
 /** @param ctx - Host context. @param suffix - Route suffix. @param methods - HTTP methods. @param handler - Fetch handler. */
@@ -250,6 +258,93 @@ async function handleAttachmentGet(_store, request) {
   }
   const dataUrl = `data:${meta.mime || 'application/octet-stream'};base64,${bytes.toString('base64')}`
   return json(200, { ok: true, attachment: { ...meta, dataUrl } })
+}
+
+/** Locate a local Chromium-family browser for headless PDF rendering. */
+function pdfBrowserExecutable() {
+  const candidates = []
+  for (const name of ['DSH_WORK_NOTES_CHROME', 'CHROME_PATH']) {
+    const configured = process.env[name]
+    if (typeof configured === 'string' && configured !== '') candidates.push(configured)
+  }
+  if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    )
+  } else if (process.platform === 'win32') {
+    const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean)
+    for (const root of roots) {
+      candidates.push(join(root, 'Google/Chrome/Application/chrome.exe'))
+      candidates.push(join(root, 'Microsoft/Edge/Application/msedge.exe'))
+      candidates.push(join(root, 'Chromium/Application/chrome.exe'))
+    }
+  } else {
+    candidates.push(
+      '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
+    )
+  }
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate)) return candidate
+    } catch {
+      // Ignore an unreadable candidate and try the next path.
+    }
+  }
+  return null
+}
+
+/**
+ * Render the standalone note HTML to a PDF file with local Chrome in headless
+ * mode and return it as base64. The browser runs with a throwaway profile, so
+ * it neither needs the user's Chrome window nor opens a print dialog.
+ */
+async function handlePdfExport(_store, request) {
+  const body = await readJsonObject(request)
+  if (typeof body.html !== 'string' || body.html === '') {
+    throw new RequestError(400, 'bad-request', 'html must be a non-empty string.')
+  }
+  if (body.html.length > 60 * 1024 * 1024) {
+    throw new RequestError(413, 'too-large', 'The note is too large to render as a PDF.')
+  }
+  const browser = pdfBrowserExecutable()
+  if (browser === null) {
+    throw new RequestError(503, 'pdf-unavailable', 'No local Chrome or Chromium was found for direct PDF export.')
+  }
+  const workDirectory = await mkdtemp(join(tmpdir(), 'dsh-work-notes-pdf-'))
+  try {
+    const htmlPath = join(workDirectory, 'note.html')
+    const pdfPath = join(workDirectory, 'note.pdf')
+    await writeFile(htmlPath, body.html, { encoding: 'utf8', mode: 0o600 })
+    await execFileAsync(browser, [
+      '--headless=new',
+      '--disable-gpu',
+      '--disable-crash-reporter',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--no-pdf-header-footer',
+      `--user-data-dir=${join(workDirectory, 'chrome-profile')}`,
+      `--print-to-pdf=${pdfPath}`,
+      pathToFileURL(htmlPath).href,
+    ], { timeout: 45000, maxBuffer: 4 * 1024 * 1024 })
+    const pdf = await readFile(pdfPath)
+    if (pdf.length === 0 || pdf.subarray(0, 5).toString() !== '%PDF-') {
+      throw new RequestError(500, 'storage-error', 'Chrome did not produce a valid PDF.')
+    }
+    return json(200, { ok: true, pdfBase64: pdf.toString('base64'), byteLength: pdf.length })
+  } catch (error) {
+    if (error instanceof RequestError) throw error
+    const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : ''
+    if (code === 'ENOENT') {
+      throw new RequestError(503, 'pdf-unavailable', 'Chrome could not be started for PDF export.')
+    }
+    throw new RequestError(500, 'storage-error', 'The PDF could not be generated.')
+  } finally {
+    await rm(workDirectory, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /**
